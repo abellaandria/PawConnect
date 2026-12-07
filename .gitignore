@@ -1,3 +1,12 @@
 .env
+.env.*
+!.env.example
+
 node_modules/
 dist/
+.vercel/
+
+cypress/screenshots/
+cypress/videos/
+
+*.log

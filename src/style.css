@@ -79,3 +79,8 @@ input,select,textarea{min-width:0;width:100%;border:1px solid #aebba9;border-rad
 dialog>.row-actions{margin-top:15px}
 @media(max-width:790px){.wrap{width:calc(100% - 36px)}.hero{gap:25px}.nav nav{gap:8px}.grid{gap:12px}.section-head{align-items:start;flex-direction:column}}
 @media(max-width:580px){.hero,.grid{grid-template-columns:1fr}.hero{padding-block:22px;gap:12px}.hero-copy{padding:8px 0}.hero p{margin:14px 0}.hero-photo{height:300px}.pet-photo{height:245px}.nav,.footer{flex-wrap:wrap;padding-block:12px;gap:10px}.nav nav{flex-wrap:wrap}.listing-row{grid-template-columns:55px 1fr}.listing-row .row-actions{grid-column:2}.footer{align-items:flex-start;flex-direction:column}}
+
+.nav nav { flex-wrap: wrap; }
+.nav [aria-current="page"] { text-decoration: underline; text-underline-offset: 0.3em; }
+.account-page form { max-width: 32rem; }
+.account-page .row-actions { justify-content: flex-start; flex-wrap: wrap; }

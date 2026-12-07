@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import Pet from '../models/Pet.js';
 
 function profile({ id, name, email, role }) {
   return { id, name, email, role };
@@ -30,4 +31,28 @@ export async function login(req, res) {
 
 export function me(req, res) {
   res.json(profile(req.user));
+}
+
+export async function directory(_req, res) {
+  const users = await User.find().select('name role').sort({ name: 1 });
+  res.json(users.map(({ id, name, role }) => ({ id, name, role })));
+}
+
+export async function updateProfile(req, res) {
+  const { name, email } = req.body ?? {};
+  if (typeof name !== 'string' || typeof email !== 'string') {
+    return res.status(400).json({ message: 'Enter a name and an email address.' });
+  }
+  req.user.name = name;
+  req.user.email = email;
+  await req.user.save();
+  res.json(profile(req.user));
+}
+
+export async function deleteProfile(req, res) {
+  if (await Pet.exists({ owner: req.user.id })) {
+    return res.status(409).json({ message: 'Remove your pet listings before deleting your account.' });
+  }
+  await req.user.deleteOne();
+  res.sendStatus(204);
 }

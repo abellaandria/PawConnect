@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowDown, ArrowRight, Cat, Dog, Heart, LogOut, MapPin, PawPrint, Plus, X } from 'lucide-react';
 import './style.css';
 import { samplePets } from './samplePets.js';
+import { filterPets } from './filterPets.js';
 
 const preview = import.meta.env.MODE === 'preview';
 const previewPets = samplePets.map(pet => ({ ...pet, _id: pet.name.toLowerCase() }));
@@ -28,7 +29,7 @@ function Brand() {
 
 function PetPhoto({ pet }) {
   const [broken, setBroken] = useState(false);
-  return pet.image && !broken ? <img src={pet.image} alt={pet.name + ', a rescue ' + pet.species.toLowerCase()} onError={() => setBroken(true)} /> : <div className="photo-placeholder"><PawPrint size={50} /></div>;
+  return pet.image && !broken ? <img loading="lazy" decoding="async" src={pet.image} alt={pet.name + ', a rescue ' + pet.species.toLowerCase()} onError={() => setBroken(true)} /> : <div className="photo-placeholder"><PawPrint size={50} /></div>;
 }
 
 function Modal({ title, close, children }) {
@@ -37,7 +38,8 @@ function Modal({ title, close, children }) {
   return <dialog ref={dialog} onCancel={close}><div className="dialog-head"><h2>{title}</h2><button type="button" className="icon-button" onClick={close} aria-label="Close"><X /></button></div>{children}</dialog>;
 }
 
-function Login({ close, onLogin }) {
+function AccountForm({ mode, close, onLogin }) {
+  const registering = mode === 'register';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function submit(event) {
@@ -46,6 +48,7 @@ function Login({ close, onLogin }) {
     setBusy(true);
     try {
       const body = Object.fromEntries(new FormData(event.currentTarget));
+      if (registering) await api('/users/register', { method: 'POST', body });
       onLogin(await api('/users/login', { method: 'POST', body }));
     } catch (err) {
       setError(err.message);
@@ -53,15 +56,82 @@ function Login({ close, onLogin }) {
       setBusy(false);
     }
   }
-  return <Modal title="Rescue staff sign in" close={close}>
-    <p>Sign in to manage the pets you’ve listed.</p>
+  return <Modal title={registering ? "Create an account" : "Sign in"} close={close}>
     <form onSubmit={submit}>
+      {registering && <label>Name<input name="name" autoComplete="name" maxLength={80} required /></label>}
       <label>Email<input name="email" type="email" autoComplete="username" required /></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" required /></label>
+      <label>Password<input name="password" type="password" autoComplete={registering ? "new-password" : "current-password"} minLength={registering ? 8 : undefined} required /></label>
       {error && <p className="error" role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      <button className="primary" disabled={busy}>{registering ? 'Sign up' : 'Sign in'}</button>
     </form>
   </Modal>;
+}
+
+function AccountPage({ page, session, onUpdate, onDelete }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const directory = page === 'users';
+  const { token } = session;
+
+  useEffect(() => {
+    let active = true;
+    api(directory ? '/users' : '/users/me', { token })
+      .then(result => { if (active) setData(result); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [directory, token]);
+
+  async function changeAccount(method, body) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await api('/users/me', { token, method, body });
+      if (method === 'DELETE') {
+        onDelete();
+      } else {
+        setData(result);
+        onUpdate(result);
+        setMessage('Profile updated.');
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+      setConfirmDelete(false);
+    }
+  }
+
+  return <main className="wrap dashboard account-page">
+    <h1>{directory ? 'Users' : 'My profile'}</h1>
+    {error && <p role="alert" className="error">{error}</p>}
+    {message && <p role="status" className="notice">{message}</p>}
+    {!data && !error && <p role="status">Loading…</p>}
+    {directory && data && <ul className="listing-list">{data.map(user =>
+      <li key={user.id}>{user.name} · {user.role === 'staff' ? 'Rescue staff' : 'Visitor'}</li>
+    )}</ul>}
+    {!directory && data && <form onSubmit={event => {
+      event.preventDefault();
+      changeAccount('PATCH', Object.fromEntries(new FormData(event.currentTarget)));
+    }}>
+      <label>Name<input name="name" autoComplete="name" defaultValue={data.name} maxLength={80} required /></label>
+      <label>Email<input name="email" type="email" autoComplete="email" defaultValue={data.email} required /></label>
+      <div className="row-actions">
+        <button className="primary" disabled={busy}>Save profile</button>
+        <button className="outline danger" type="button" disabled={busy} onClick={() => setConfirmDelete(true)}>Delete account</button>
+      </div>
+    </form>}
+    {confirmDelete && <Modal title="Delete your account?" close={() => { if (!busy) setConfirmDelete(false); }}>
+      <p>Your account will be permanently removed.</p>
+      <div className="row-actions">
+        <button className="outline" disabled={busy} onClick={() => setConfirmDelete(false)}>Cancel</button>
+        <button className="primary" disabled={busy} onClick={() => changeAccount('DELETE')}>Confirm deletion</button>
+      </div>
+    </Modal>}
+  </main>;
 }
 
 function ListingEditor({ pet, close, save }) {
@@ -100,9 +170,10 @@ function App() {
   const [pets, setPets] = useState(preview ? previewPets : []);
   const [filter, setFilter] = useState('All pets');
   const [selected, setSelected] = useState(null);
-  const [loginOpen, setLoginOpen] = useState(false);
+  const [accountForm, setAccountForm] = useState(null);
+  const [page, setPage] = useState("browse");
   const [session, setSession] = useState(null);
-  const [dashboard, setDashboard] = useState(false);
+  const dashboard = page === "dashboard";
   const [editor, setEditor] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -120,11 +191,11 @@ function App() {
   }
 
   useEffect(() => { if (!preview) refresh(); }, []);
-  const shown = pets.filter(pet => filter === 'All pets' || pet.species + 's' === filter);
+  const shown = filterPets(pets, filter);
   const mine = pets.filter(pet => pet.owner === session?.user.id);
 
   function showDashboard() {
-    setDashboard(true);
+    setPage("dashboard");
     setDashboardError('');
     setMessage('');
     window.scrollTo(0, 0);
@@ -132,7 +203,7 @@ function App() {
 
   function signIn(data) {
     setSession(data);
-    setLoginOpen(false);
+    setAccountForm(null);
     if (data.user.role === 'staff') showDashboard();
   }
 
@@ -170,15 +241,24 @@ function App() {
 
   return <>
     <header><div className="wrap nav">
-      <div onClick={() => setDashboard(false)}><Brand /></div>
+      <div onClick={() => setPage("browse")}><Brand /></div>
       <nav aria-label="Main navigation">
-        <a href={dashboard ? '#' : '#pets'} onClick={() => setDashboard(false)}>Browse pets</a>
-        {session?.user.role === 'staff' && <button className="outline" onClick={showDashboard}>Dashboard</button>}
-        {!preview && (session ? <button className="outline" onClick={() => { setSession(null); setDashboard(false); }}><LogOut size={16} /> Sign out</button> : <button className="outline" onClick={() => setLoginOpen(true)}>Staff sign in <ArrowRight size={16} /></button>)}
+        <a href={page === "browse" ? "#pets" : "#"} aria-current={page === "browse" ? "page" : undefined} onClick={() => setPage("browse")}>Browse pets</a>
+        {session?.user.role === 'staff' && <button className="outline" aria-current={dashboard ? "page" : undefined} onClick={showDashboard}>Dashboard</button>}
+        {!preview && (session ? <>
+          <button className="outline" aria-current={page === "users" ? "page" : undefined} onClick={() => setPage("users")}>Users</button>
+          <button className="outline" aria-current={page === "profile" ? "page" : undefined} onClick={() => setPage("profile")}>My profile</button>
+          <button className="outline" onClick={() => { setSession(null); setPage("browse"); }}><LogOut size={16} /> Sign out</button>
+        </> : <>
+          <button className="outline" onClick={() => setAccountForm("register")}>Sign up</button>
+          <button className="outline" onClick={() => setAccountForm("login")}>Sign in <ArrowRight size={16} /></button>
+        </>)}
       </nav>
     </div></header>
 
-    {dashboard ? <main className="wrap dashboard">
+    {session && (page === "profile" || page === "users") ? <AccountPage key={page} page={page} session={session}
+      onUpdate={user => setSession(current => current && { ...current, user })}
+      onDelete={() => { setSession(null); setPage("browse"); }} /> : dashboard ? <main className="wrap dashboard">
       <div className="section-head"><div><h1>Manage listings</h1><p>Signed in as {session.user.email}</p></div><button className="primary" onClick={() => setEditor(blankPet)}><Plus size={18} /> Add a pet</button></div>
       {message && <p className="notice" role="status">{message}</p>}
       {dashboardError && <p className="error" role="alert">{dashboardError}</p>}
@@ -216,8 +296,8 @@ function App() {
       </div></section>
     </main>}
 
-    <footer><div className="wrap footer"><div onClick={() => setDashboard(false)}><Brand /></div><p>COMP229 student prototype · {preview ? 'Catalog preview' : 'Demo listings'}</p></div></footer>
-    {loginOpen && <Login close={() => setLoginOpen(false)} onLogin={signIn} />}
+    <footer><div className="wrap footer"><div onClick={() => setPage("browse")}><Brand /></div><p>COMP229 student prototype · {preview ? 'Catalog preview' : 'Demo listings'}</p></div></footer>
+    {accountForm && <AccountForm mode={accountForm} close={() => setAccountForm(null)} onLogin={signIn} />}
     {editor && <ListingEditor pet={editor} close={() => setEditor(null)} save={save} />}
     {selected && <Modal title={'Meet ' + selected.name} close={() => setSelected(null)}><div className="detail-photo"><PetPhoto pet={selected} /></div><p className="pet-meta">{selected.species} · {selected.age} · {selected.status}</p><p className="location"><MapPin size={16} />{selected.location}</p><p>{selected.description}</p></Modal>}
     {deleting && <Modal title={'Delete ' + deleting.name + '’s listing?'} close={() => { if (!busy) setDeleting(null); }}><p>This removes the listing from the public browse page.</p><div className="row-actions"><button className="outline" disabled={busy} onClick={() => setDeleting(null)}>Cancel</button><button className="primary" disabled={busy} onClick={remove}>{busy ? 'Deleting…' : 'Delete listing'}</button></div></Modal>}
